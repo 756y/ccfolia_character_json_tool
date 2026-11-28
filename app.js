@@ -3370,18 +3370,21 @@ async function importFaceZIP(event) {
 
         const sourceImage = document.getElementById('imagePreview');
         const targetImage = preview.querySelector('.quick-preview-image');
+        // 預設預覽圖：每次開啟頁面時，從 someone1.png / someone2.png 隨機挑一張
+        const defaultPreviewImages = ['./guide-images/someone1.png', './guide-images/someone2.png'];
+        const defaultPreviewSrc = defaultPreviewImages[Math.floor(Math.random() * defaultPreviewImages.length)];
         const syncImage = () => {
           if (!sourceImage) return;
-          // 尚未選擇主圖片時，預覽窗顯示預設圖 guide-images/someone.png
+          // 尚未選擇主圖片時，預覽窗顯示隨機預設圖
           const hasMainImage = sourceImage.classList.contains('show') && sourceImage.src;
-          targetImage.src = hasMainImage ? sourceImage.src : './guide-images/someone.png';
+          targetImage.src = hasMainImage ? sourceImage.src : defaultPreviewSrc;
           targetImage.style.display = 'block';
         };
         if (sourceImage) {
           new MutationObserver(syncImage).observe(sourceImage, {attributes:true, attributeFilter:['src','class','style']});
           syncImage();
         } else {
-          targetImage.src = './guide-images/someone.png';
+          targetImage.src = defaultPreviewSrc;
           targetImage.style.display = 'block';
         }
         const nameInput = document.getElementById('name');
