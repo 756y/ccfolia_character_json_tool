@@ -2183,7 +2183,7 @@
     body.has-custom-bg:not([data-layout]):not(.expert) #customBg { display: block; }
     .custom-bg-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
     .custom-bg-row button { flex: 1; }
-    .custom-bg-thumb { width: 100%; height: 72px; margin-top: 8px; border: 1px solid var(--line); border-radius: 7px; background-size: cover; background-position: center; background-repeat: no-repeat; display: none; }
+    .custom-bg-thumb { width: 100%; aspect-ratio: 4 / 3; height: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 7px; background-size: cover; background-position: center; background-repeat: no-repeat; display: none; }
     .custom-bg-thumb.show { display: block; }
     /* 主動的開關（貓手）：底色用兩層疊加、只讓上層 opacity 淡入淡出（opacity 走合成器執行緒，不會和貓手的 JS 動畫搶繪製而閃爍） */
     .pt-wrap { position: relative; display: inline-block; width: 44px; height: 24px; flex: 0 0 auto; vertical-align: middle; }
@@ -3994,6 +3994,32 @@ body[data-layout] #colorThemeBox { display: none; }
             { n: 'hide',   T: POSE.rest,   d: 520, b: 1.4, z: 1.15 }    /* 縮回去不過衝（過衝會讓手臂邊緣露出開關左端） */
         ];
 
+
+        /* 貓貓款式：[名稱, 毛色, 肉墊色, 花紋]。花紋畫在「手掌朝上、手臂在下」的座標系（掌尖在原點、手臂往 +y），跟著手臂一起轉；超出手臂的部分會被裁掉 */
+        var CS = function (c, ys, w) { ys = ys || [20, 16, 12, 8]; w = w || 1.5; return ys.map(function (y) { return '<path d="M-8 ' + y + 'Q-4 ' + (y - 1.4) + ' 0 ' + y + 'T8 ' + y + '" fill="none" stroke="' + c + '" stroke-width="' + w + '" stroke-linecap="round"/>'; }).join(''); };
+        var CP = function (a) { return a.map(function (q) { return '<ellipse cx="' + q[0] + '" cy="' + q[1] + '" rx="' + q[2] + '" ry="' + q[3] + '" fill="' + q[4] + '"/>'; }).join(''); };
+        var CT = function (c, end) { return function (id) { return '<linearGradient id="' + id + 'g" gradientUnits="userSpaceOnUse" x1="0" y1="-7" x2="0" y2="' + end + '"><stop offset="0" stop-color="' + c + '"/><stop offset=".45" stop-color="' + c + '" stop-opacity=".9"/><stop offset="1" stop-color="' + c + '" stop-opacity="0"/></linearGradient><rect x="-8" y="-8" width="16" height="40" fill="url(#' + id + 'g)"/>'; }; };
+        var CMIT = '<path d="M-8 -8H8V5.5Q4 8 0 5.5T-8 5.5Z" fill="#fff"/>';   /* 白手套 */
+        var CATS = [
+            ['奶茶貓', '#E9C98A', '#FFA5A5', ''],
+            ['橘虎斑', '#F2A65A', '#FFA5A5', CS('#D9782A')],
+            ['橘白貓', '#FFFFFF', '#FFB0B0', CP([[-3, 19, 5, 4.5, '#F2A65A'], [4, 13, 3.5, 3, '#F2A65A'], [-5, -4, 2.5, 2.4, '#F2A65A']])],
+            ['奶油貓', '#F7E3BF', '#F5B7B1', ''],
+            ['黑貓', '#2A2A2F', '#5A4448', ''],
+            ['白貓', '#FAFAF8', '#FFB3BA', ''],
+            ['藍貓', '#8E98A6', '#B9A7B5', ''],
+            ['巧克力貓', '#6A4335', '#A8766F', ''],
+            ['銀漸層', '#E4E7EA', '#F1B3B3', CT('#7C838B', 7)],
+            ['金漸層', '#F6E3BE', '#F2A5A0', CT('#D69A3C', 7)],
+            ['美短銀虎斑', '#C3C7CC', '#E6A5A5', CS('#4B4F55')],
+            ['狸花貓', '#9A8F7E', '#D4A5A0', CS('#2E2924', [21, 18, 15, 12, 9], 1)],
+            ['三花', '#FFFFFF', '#FFB0B0', CP([[-4, 19, 4.5, 4, '#F0983E'], [4, 14, 3.8, 3.5, '#25252A'], [-3.5, 9, 3, 3, '#F0983E'], [4, 25, 4, 3, '#25252A'], [-5, -4, 2.5, 2.4, '#F0983E']])],
+            ['乳牛貓', '#FFFFFF', '#F2A9A9', CP([[-3, 19, 5, 4, '#25252A'], [4, 13, 3.5, 3, '#25252A'], [-4, 7, 2.2, 2.5, '#25252A'], [4.5, -4, 2.5, 2.2, '#25252A']])],
+            ['暹羅', '#F3E6D0', '#C79A92', CT('#5A4334', 6)],
+            ['賓士貓', '#25252A', '#FFB3BA', CMIT],
+            ['布偶貓', '#CDBBA3', '#F2B8B8', CMIT]
+        ];
+
         function mk(tag, attrs, parent) {
             var e = document.createElementNS(NS, tag);
             for (var k in attrs) e.setAttribute(k, attrs[k]);
@@ -4061,28 +4087,32 @@ body[data-layout] #colorThemeBox { display: none; }
         function build(maskId, fur, pad, clip) {
             var svg = mk('svg', { 'class': 'pt-paw', viewBox: '-12 -34 68 60', 'aria-hidden': 'true' });
             svg.style.display = 'none';
-            var g = mk('g', {}, svg);
+            var defs = mk('defs', {}, svg), g = mk('g', {}, svg);
             if (clip) {   /* 前景副本：只畫在開關的範圍內（開關左端的形狀），所以手臂是從開關左端連續地長到開關上面 */
                 svg.setAttribute('class', 'pt-paw pt-front');
-                var defs = mk('defs', {}, svg), cp = mk('clipPath', { id: maskId + 'c' }, defs);
+                var cp = mk('clipPath', { id: maskId + 'c' }, defs);
                 mk('rect', { x: 0, y: 0, width: 44, height: 24, rx: 12, ry: 12 }, cp);
                 g.setAttribute('clip-path', 'url(#' + maskId + 'c)');
             }
-            var L = {
-                svg: svg,
-                body: mk('path', { fill: fur, stroke: 'rgba(0,0,0,.35)', 'stroke-width': .8, 'stroke-linejoin': 'round' }, g),
-                pads: mk('g', {}, g)
-            };
-            mk('ellipse', { cx: 0, cy: -1.6, rx: 3.3, ry: 2.7, fill: pad }, L.pads);
-            mk('circle', { cx: -4, cy: 4.6, r: 1.5, fill: pad }, L.pads);
-            mk('circle', { cx: 0, cy: 6, r: 1.6, fill: pad }, L.pads);
-            mk('circle', { cx: 4, cy: 4.6, r: 1.5, fill: pad }, L.pads);
+            var bcp = mk('clipPath', { id: maskId + 'b' }, defs);   /* 手臂輪廓：花紋只畫在手臂裡面 */
+            var L = { svg: svg, id: maskId };
+            L.body = mk('path', { fill: fur, stroke: 'none' }, g);
+            L.clipPath = mk('path', {}, bcp);
+            L.ov = mk('g', {}, mk('g', { 'clip-path': 'url(#' + maskId + 'b)' }, g));   /* 花紋層：夾在毛色與外框之間 */
+            L.outline = mk('path', { fill: 'none', stroke: 'rgba(0,0,0,.35)', 'stroke-width': .8, 'stroke-linejoin': 'round' }, g);
+            L.pads = mk('g', {}, g);
+            L.padEls = [
+                mk('ellipse', { cx: 0, cy: -1.6, rx: 3.3, ry: 2.7, fill: pad }, L.pads),
+                mk('circle', { cx: -4, cy: 4.6, r: 1.5, fill: pad }, L.pads),
+                mk('circle', { cx: 0, cy: 6, r: 1.6, fill: pad }, L.pads),
+                mk('circle', { cx: 4, cy: 4.6, r: 1.5, fill: pad }, L.pads)
+            ];
             return L;
         }
 
         function attach(cb, opt) {
             if (!cb || cb.__proactive) return cb && cb.__proactive;
-            opt = Object.assign({ lockOn: true, delay: 600, furColor: '#E9C98A', padColor: '#FFA5A5', onOff: null, onSlap: null, onStay: null, chance: 1 }, opt || {});   /* chance：關掉時被貓手打回去的機率（0～1），沒被打到就正常關掉並呼叫 onStay */
+            opt = Object.assign({ lockOn: true, delay: 600, furColor: '#E9C98A', padColor: '#FFA5A5', onOff: null, onSlap: null, onStay: null, chance: 1, cats: CATS }, opt || {});   /* chance：關掉時被貓手打回去的機率（0～1），沒被打到就正常關掉並呼叫 onStay */
             var id = ++uid;
 
             /* 結構：底色兩層（停用色／啟用色）→ 原本的 checkbox（透明底，只剩邊框和滑塊）→ 貓手（單一圖層，在最上面） */
@@ -4106,9 +4136,13 @@ body[data-layout] #colorThemeBox { display: none; }
                 var d = bodyPath(st, pk), tf = 'translate(' + f(st.hx) + ' ' + f(st.hy) + ') rotate(' + f(ang) + ') scale(' + sc.toFixed(3) + ')', po = (clamp01((tipW - 9) / 3) * padK).toFixed(2);
                 var fo = frontOn ? ss((st.hx + 4) / 6) : 0;   /* 手掌進到開關範圍時，前景層才漸漸浮現（沒有突然切換圖層的跳動） */
                 B.x = -10; var dF = bodyPath(st, pk); B.x = 10;   /* 前景層：根部延伸到開關左端外面，被開關輪廓裁掉，不會看到圓形的根 */
+                var ovTf = 'translate(' + f(st.hx) + ' ' + f(st.hy) + ') rotate(' + f(ang - 180) + ') scale(' + Math.max(tipW / 12.5, 0.001).toFixed(3) + ')';   /* 花紋跟著手掌方向與粗細 */
                 [paw, pawF].forEach(function (L) {
-                    L.body.setAttribute('d', L === pawF ? dF : d);
-                    L.body.setAttribute('stroke-width', '0.8');
+                    var dd = (L === pawF ? dF : d);
+                    L.body.setAttribute('d', dd);
+                    L.clipPath.setAttribute('d', dd);
+                    L.outline.setAttribute('d', dd);
+                    L.ov.setAttribute('transform', ovTf);
                     L.pads.setAttribute('transform', tf);
                     L.pads.style.opacity = po;
                     L.svg.style.display = show ? '' : 'none';
@@ -4118,11 +4152,26 @@ body[data-layout] #colorThemeBox { display: none; }
 
             function hit() { cb.checked = true; if (opt.onSlap) opt.onSlap(); }   /* 打到的瞬間：滑塊被推回去，狀態真的變回 true */
 
+            var lastCat = -1;
+            function setCat(c) {
+                [paw, pawF].forEach(function (L) {
+                    L.body.setAttribute('fill', c[1]);
+                    L.padEls.forEach(function (e) { e.setAttribute('fill', c[2]); });
+                    L.ov.innerHTML = typeof c[3] === 'function' ? c[3](L.id) : c[3];
+                });
+            }
+            function pickCat() {   /* 每次貓手出現都換一隻不同的貓（不連續重複） */
+                var n = opt.cats && opt.cats.length, k;
+                if (!n) return;
+                do { k = Math.floor(Math.random() * n); } while (n > 1 && k === lastCat);
+                lastCat = k; setCat(opt.cats[k]);
+            }
+
             function slap() {
                 if (busy) return;
                 var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
                 if (reduce) { hit(); return; }
-                busy = true; frontOn = false; padK = 1;
+                busy = true; frontOn = false; padK = 1; pickCat();
                 var now0 = Date.now(); streak = (now0 - last < 2000) ? streak + 1 : 0; last = now0;   /* 連續操作會逐次縮短等待，停手 2 秒後恢復 */
                 var wait = Math.max(0, opt.delay - streak * 150), hitDone = false;
                 var start = null, i = -1, phStart = 0, prev = 0;
@@ -4174,7 +4223,7 @@ body[data-layout] #colorThemeBox { display: none; }
     </script>
     <script>
     /* 字體開關：英文使用 Times New Roman（預設開啟，記在 localStorage）
-       想關掉？每次有 20% 機率貓手會把它打回去，其餘 80% 正常關掉（動畫見上方 ProactiveToggle） */
+       想關掉？每次有 60% 機率貓手會把它打回去，其餘 40% 正常關掉（動畫見上方 ProactiveToggle） */
     (function () {
         var KEY = 'ccfolia-tnr', cb = document.getElementById('tnrFont');
         function load() { try { var v = localStorage.getItem(KEY); return v === null ? true : v === '1'; } catch (e) { return true; } }
@@ -4186,7 +4235,7 @@ body[data-layout] #colorThemeBox { display: none; }
         apply(load());
         if (!cb) return;
         if (window.ProactiveToggle) ProactiveToggle.attach(cb, {
-            lockOn: true, delay: 600, chance: 0.45,   /* 每次關掉有 45% 機率被貓手打回去 */
+            lockOn: true, delay: 600, chance: 0.6,   /* 每次關掉有 60% 機率被貓手打回去 */
             onStay: function () { apply(false); },   /* 沒被打到：正常關掉並記住 */
             onOff: function () { apply(false, true); },   /* 關掉的瞬間：真的變成 false */
             onSlap: function () { apply(true); }          /* 被貓手推回去的瞬間：真的變成 true */
