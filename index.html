@@ -2185,6 +2185,15 @@
     .custom-bg-row button { flex: 1; }
     .custom-bg-thumb { width: 100%; height: 72px; margin-top: 8px; border: 1px solid var(--line); border-radius: 7px; background-size: cover; background-position: center; background-repeat: no-repeat; display: none; }
     .custom-bg-thumb.show { display: block; }
+    /* 主動的開關（貓手）：底色用兩層疊加、只讓上層 opacity 淡入淡出（opacity 走合成器執行緒，不會和貓手的 JS 動畫搶繪製而閃爍） */
+    .pt-wrap { position: relative; display: inline-block; width: 44px; height: 24px; flex: 0 0 auto; vertical-align: middle; }
+    .pt-wrap > input { position: relative; z-index: 3; display: block; background: transparent !important; transition: none !important; }
+    .pt-track { position: absolute; inset: 0; border-radius: 999px; pointer-events: none; }
+    .pt-track-off { z-index: 1; background: var(--checkbox-bg); }
+    .pt-track-on { z-index: 2; background: var(--accent); opacity: 0; transition: opacity .2s ease; }
+    .pt-wrap:has(> input:checked) .pt-track-on { opacity: 1; }
+    .pt-paw.pt-front { z-index: 4; }
+    .pt-paw { position: absolute; left: -12px; top: -34px; width: 68px; height: 60px; overflow: visible; pointer-events: none; z-index: 0; }
     .settings-frequency-row.theme-alpha-row { margin-top: 12px; }
     .sub.sub-tight { margin-bottom: 8px; }
     /* !important：沿用原行內樣式的優先權，避免被 .workspace-main > .actions:first-of-type 蓋掉 */
@@ -3941,18 +3950,251 @@ body[data-layout] #colorThemeBox { display: none; }
     applyLayout(load(KEY) || '0');
 })();
     </script>
+<script>
+    /* =========================================================
+       ProactiveToggle：主動的開關（軟綿綿貓手版 v3）
+       靈感來自 Useless machine（參考：chillcomponent.codlin.me / toggle-proactive）
+       用法：ProactiveToggle.attach(checkbox, { lockOn: true, delay: 600, onOff: fn, onSlap: fn })
+         lockOn：鎖定為「開」。使用者把它關掉時，貓手從開關後面伸出來，把滑塊打回去。
+         onOff ：使用者關掉開關的瞬間呼叫（此時狀態真的是 false）
+         onSlap：貓手打到、滑塊被推回去的瞬間呼叫（此時狀態真的變回 true）
+
+       ■ 一整隻手：手臂＋手掌是同一個 path、同一種顏色、同一層，沒有關節、沒有轉折、沒有前後圖層。
+         沿著一條三次貝茲曲線（脊線）算出輪廓，粗細曲線平順地由手臂過渡到圓圓的手掌，掌尖是半圓。
+       ■ 軟：不用固定時間的關鍵影格，而是「彈簧物理」。掌尖最快，兩個控制點依序慢半拍跟上（拖尾），
+         所以整隻手像鞭子一樣軟軟地甩過去，停下時還會自然地晃兩下。
+       ■ 從開關背面的正左側伸出：手臂根部藏在開關底色「後面」（圖層在開關之下），只從開關左端露出來，
+         看起來就像從開關左側長出一隻貓手；背景層（開關後面）與前景層（只畫在開關範圍內、蓋在滑塊上）是同一隻手同一條路徑，前景層用透明度漸漸浮現，所以手從開關左端連續地橫跨開關、一路打到另一端，沒有圖層切換的斷裂感。
+    ========================================================= */
+    (function () {
+        var NS = 'http://www.w3.org/2000/svg', uid = 0, N = 40;
+        /* 以開關左上角為原點（開關 44×24；關閉時滑塊中心 (12,12)）。B：手臂根部，藏在開關背面的正左側（垂直置中 y=12） */
+        var B = { x: 10, y: 12 }, PW = 12.5;   /* PW：手臂與手掌統一的粗細 */
+        /* 每個姿勢：c1、c2 是脊線的兩個控制點，h 是掌尖，pw 是整體粗細的微幅鼓脹／壓扁 */
+        /* 手臂根部固定藏在開關背面（x=10，整個圓端都在開關底色後面，任何時候都不會從開關邊緣露出來）。
+           手從背面伸出去 → 不停頓地轉個彎直接打向滑塊 → 一路推到開關另一端 */
+        var POSE = {
+            rest:   { bx: 10, c1x: 10, c1y: 12, c2x: 10, c2y: 12, hx: 10,  hy: 12, pw: 1 },       /* 整隻縮在開關背面 */
+            reach:  { bx: 10, c1x: 4,  c1y: 13, c2x: -3,  c2y: 10, hx: -10, hy: 11, pw: 1 },      /* 從開關背面的左側甩出去（不停頓，立刻接著打） */
+            strike: { bx: 10, c1x: 6,  c1y: 12, c2x: 6,   c2y: 12, hx: 8,   hy: 12, pw: 1 },      /* 轉折：整隻手從左邊打上開關 */
+            pull:   { bx: 10, c1x: 3,  c1y: 12, c2x: -4,  c2y: 12, hx: -12, hy: 12, pw: 1 },      /* 收回：直線退出開關左端，再縮回背面 */
+            follow: { bx: 10, c1x: 14, c1y: 12, c2x: 18,  c2y: 12, hx: 22,  hy: 12, pw: 1.08 }    /* 打到開關的一半就收回（長度約為原本的一半） */
+        };
+        /* 每個參數一根彈簧 [剛性, 阻尼比]：掌尖最硬最快、控制點越靠根部越軟越慢 → 拖尾 */
+        var SPR = {
+            bx: [180, .9], hx: [300, .55], hy: [300, .55], c2x: [180, .6], c2y: [180, .6],
+            c1x: [120, .68], c1y: [120, .68], pw: [220, .45]
+        };
+        /* 動作序列：boost 是整體加速倍率（打下去那一下要快） */
+        var SEQ = [
+            { n: 'reach',  T: POSE.reach,  d: 170, b: 1.4 },    /* 沒等伸到定位就接著打：速度連續，轉折是一個圓滑的彎 */
+            { n: 'strike', T: POSE.strike, d: 260, b: 3.4 },    /* 打到（掌尖碰到滑塊）就立刻進下一步 */
+            { n: 'follow', T: POSE.follow, d: 400, b: 1 },
+            { n: 'back',   T: POSE.pull,   d: 220, b: 1.8, z: .9 },
+            { n: 'hide',   T: POSE.rest,   d: 520, b: 1.4, z: 1.15 }    /* 縮回去不過衝（過衝會讓手臂邊緣露出開關左端） */
+        ];
+
+        function mk(tag, attrs, parent) {
+            var e = document.createElementNS(NS, tag);
+            for (var k in attrs) e.setAttribute(k, attrs[k]);
+            if (parent) parent.appendChild(e);
+            return e;
+        }
+        function pose(o) { var r = {}; for (var k in o) r[k] = o[k]; return r; }
+        function zero() { var r = {}; for (var k in SPR) r[k] = 0; return r; }
+        function f(n) { return (Math.round(n * 10) / 10).toString(); }
+        function clamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+        function ss(u) { u = clamp01(u); return u * u * (3 - 2 * u); }
+
+        /* 三次貝茲曲線上的點與切線 */
+        function bez(st, t) {
+            var u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+            return { x: a * B.x + b * st.c1x + c * st.c2x + d * st.hx, y: a * B.y + b * st.c1y + c * st.c2y + d * st.hy };
+        }
+        function tang(st, t) {
+            var u = 1 - t, a = 3 * u * u, b = 6 * u * t, c = 3 * t * t;
+            var x = a * (st.c1x - B.x) + b * (st.c2x - st.c1x) + c * (st.hx - st.c2x);
+            var y = a * (st.c1y - B.y) + b * (st.c2y - st.c1y) + c * (st.hy - st.c2y);
+            var l = Math.sqrt(x * x + y * y);
+            if (l < 1e-4) return { x: 0, y: -1 };
+            return { x: x / l, y: y / l };
+        }
+        function palmK() { return 1; }
+        /* 手縮回時藏在開關背面，不需要變細（保留函式以維持原結構） */
+        function thinK() { return 1; }
+        /* 粗細：手臂與手掌完全一樣粗（只有 pw 的微幅壓扁），沒有任何粗細變化 */
+        function width(st) { return PW * st.pw * thinK(st); }
+        /* 脊線的曲率：彎得太急的地方，內側的輪廓會自己交叉（出現多餘的線條），所以那裡把手臂略微收細 */
+        function curv(st, t) {
+            var u = 1 - t, a = 3 * u * u, b = 6 * u * t, c = 3 * t * t;
+            var dx = a * (st.c1x - B.x) + b * (st.c2x - st.c1x) + c * (st.hx - st.c2x);
+            var dy = a * (st.c1y - B.y) + b * (st.c2y - st.c1y) + c * (st.hy - st.c2y);
+            var ex = 6 * u * (st.c2x - 2 * st.c1x + B.x) + 6 * t * (st.hx - 2 * st.c2x + st.c1x);
+            var ey = 6 * u * (st.c2y - 2 * st.c1y + B.y) + 6 * t * (st.hy - 2 * st.c2y + st.c1y);
+            var s2 = dx * dx + dy * dy;
+            if (s2 < 1e-3) return 0;
+            return Math.abs(dx * ey - dy * ex) / (s2 * Math.sqrt(s2));
+        }
+        function widthAt(st, t, pk) {
+            var w = width(st, t, pk), k = curv(st, t);
+            if (k > 1e-4 && w > 0.01) { var lim = 1.7 / k; w = Math.pow(Math.pow(w, -4) + Math.pow(lim, -4), -0.25); }   /* 平滑的 min(w, 1.7/曲率) */
+            return w;
+        }
+        function bodyPath(st, pk) {
+            var L = [], R = [], i, t, p, n, w, W = [];
+            for (i = 0; i <= N; i++) {
+                t = i / N; p = bez(st, t); n = tang(st, t); W[i] = widthAt(st, t, pk); w = W[i] / 2;
+                L.push([p.x - n.y * w, p.y + n.x * w]);   /* 法線 = (-ty, tx) */
+                R.push([p.x + n.y * w, p.y - n.x * w]);
+            }
+            var r1 = W[N] / 2, r0 = W[0] / 2;
+            function pt(a) { return f(a[0]) + ' ' + f(a[1]); }
+            var d = 'M' + pt(L[0]);
+            for (i = 1; i <= N; i++) d += 'L' + pt(L[i]);
+            d += 'A' + f(r1) + ' ' + f(r1) + ' 0 0 0 ' + pt(R[N]);          /* 圓圓的掌尖 */
+            for (i = N - 1; i >= 0; i--) d += 'L' + pt(R[i]);
+            d += 'A' + f(r0) + ' ' + f(r0) + ' 0 0 0 ' + pt(L[0]) + 'Z';    /* 根部（藏在開關後面） */
+            return d;
+        }
+
+        /* 一整隻手只有一個 svg、一個 path；圖層全程在開關底色之後（從開關背面的正左側伸出） */
+        function build(maskId, fur, pad, clip) {
+            var svg = mk('svg', { 'class': 'pt-paw', viewBox: '-12 -34 68 60', 'aria-hidden': 'true' });
+            svg.style.display = 'none';
+            var g = mk('g', {}, svg);
+            if (clip) {   /* 前景副本：只畫在開關的範圍內（開關左端的形狀），所以手臂是從開關左端連續地長到開關上面 */
+                svg.setAttribute('class', 'pt-paw pt-front');
+                var defs = mk('defs', {}, svg), cp = mk('clipPath', { id: maskId + 'c' }, defs);
+                mk('rect', { x: 0, y: 0, width: 44, height: 24, rx: 12, ry: 12 }, cp);
+                g.setAttribute('clip-path', 'url(#' + maskId + 'c)');
+            }
+            var L = {
+                svg: svg,
+                body: mk('path', { fill: fur, stroke: 'rgba(0,0,0,.35)', 'stroke-width': .8, 'stroke-linejoin': 'round' }, g),
+                pads: mk('g', {}, g)
+            };
+            mk('ellipse', { cx: 0, cy: -1.6, rx: 3.3, ry: 2.7, fill: pad }, L.pads);
+            mk('circle', { cx: -4, cy: 4.6, r: 1.5, fill: pad }, L.pads);
+            mk('circle', { cx: 0, cy: 6, r: 1.6, fill: pad }, L.pads);
+            mk('circle', { cx: 4, cy: 4.6, r: 1.5, fill: pad }, L.pads);
+            return L;
+        }
+
+        function attach(cb, opt) {
+            if (!cb || cb.__proactive) return cb && cb.__proactive;
+            opt = Object.assign({ lockOn: true, delay: 600, furColor: '#E9C98A', padColor: '#FFA5A5', onOff: null, onSlap: null, onStay: null, chance: 1 }, opt || {});   /* chance：關掉時被貓手打回去的機率（0～1），沒被打到就正常關掉並呼叫 onStay */
+            var id = ++uid;
+
+            /* 結構：底色兩層（停用色／啟用色）→ 原本的 checkbox（透明底，只剩邊框和滑塊）→ 貓手（單一圖層，在最上面） */
+            var wrap = document.createElement('span'); wrap.className = 'pt-wrap';
+            cb.parentNode.insertBefore(wrap, cb);
+            var off = document.createElement('span'); off.className = 'pt-track pt-track-off';
+            var on = document.createElement('span'); on.className = 'pt-track pt-track-on';
+            wrap.appendChild(off); wrap.appendChild(on); wrap.appendChild(cb);
+            var paw = build('ptMask' + id, opt.furColor, opt.padColor);                 /* 背景層：在開關底色之後，手臂從開關背面伸出 */
+            var pawF = build('ptMaskF' + id, opt.furColor, opt.padColor, true);         /* 前景層：同一隻手，只畫在開關範圍內、蓋在滑塊上面 */
+            wrap.appendChild(paw.svg); wrap.appendChild(pawF.svg);
+
+            var st = pose(POSE.rest), vel = zero(), busy = false, last = 0, streak = 0, phase = '', frontOn = false, padK = 1;   /* padK：肉墊的可見度（打進去時是手背，沒有肉墊） */
+            var raf = (window.requestAnimationFrame || function (fn) { return setTimeout(function () { fn(Date.now()); }, 16); });
+
+            function render(show) {
+                B.x = 10;
+                var pk = palmK(st), tt = tang(st, 1);
+                var tipW = widthAt(st, 1, pk);   /* 實際的掌寬（已含彎曲、縮細），肉墊跟著它縮放才不會飄出手掌 */
+                var ang = Math.atan2(-tt.x, tt.y) * 180 / Math.PI, sc = Math.max(tipW / 15.5, 0.001);
+                var d = bodyPath(st, pk), tf = 'translate(' + f(st.hx) + ' ' + f(st.hy) + ') rotate(' + f(ang) + ') scale(' + sc.toFixed(3) + ')', po = (clamp01((tipW - 9) / 3) * padK).toFixed(2);
+                var fo = frontOn ? ss((st.hx + 4) / 6) : 0;   /* 手掌進到開關範圍時，前景層才漸漸浮現（沒有突然切換圖層的跳動） */
+                B.x = -10; var dF = bodyPath(st, pk); B.x = 10;   /* 前景層：根部延伸到開關左端外面，被開關輪廓裁掉，不會看到圓形的根 */
+                [paw, pawF].forEach(function (L) {
+                    L.body.setAttribute('d', L === pawF ? dF : d);
+                    L.body.setAttribute('stroke-width', '0.8');
+                    L.pads.setAttribute('transform', tf);
+                    L.pads.style.opacity = po;
+                    L.svg.style.display = show ? '' : 'none';
+                });
+                pawF.svg.style.opacity = fo.toFixed(3);
+            }
+
+            function hit() { cb.checked = true; if (opt.onSlap) opt.onSlap(); }   /* 打到的瞬間：滑塊被推回去，狀態真的變回 true */
+
+            function slap() {
+                if (busy) return;
+                var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+                if (reduce) { hit(); return; }
+                busy = true; frontOn = false; padK = 1;
+                var now0 = Date.now(); streak = (now0 - last < 2000) ? streak + 1 : 0; last = now0;   /* 連續操作會逐次縮短等待，停手 2 秒後恢復 */
+                var wait = Math.max(0, opt.delay - streak * 150), hitDone = false;
+                var start = null, i = -1, phStart = 0, prev = 0;
+
+                function enter(k, now) { i = k; phStart = now; phase = SEQ[k].n; }
+                function finish() {
+                    if (!hitDone) { hitDone = true; hit(); }
+                    st = pose(POSE.rest); vel = zero(); frontOn = false; padK = 1; render(false);
+                    busy = false; last = Date.now(); phase = '';
+                    if (opt.lockOn && !cb.checked) slap();   /* 動畫進行中又被關掉：再來一次 */
+                }
+                function frame(now) {
+                    if (start === null) { start = now; prev = now; }
+                    var dt = Math.min(0.032, Math.max(0.001, (now - prev) / 1000)); prev = now;
+                    if (now - start < wait) { raf(frame); return; }              /* 等待期間：開關維持關閉（false） */
+                    if (i < 0) enter(0, now);
+                    var s = SEQ[i], el = now - phStart;
+                    /* 彈簧積分：每個參數朝目標姿勢走，掌尖最快、控制點依序跟上 */
+                    var h = 1 / 240, n = Math.max(1, Math.round(dt / h)); h = dt / n;
+                    for (var q = 0; q < n; q++) for (var k in SPR) {
+                        var kk = SPR[k][0] * s.b, a = -kk * (st[k] - s.T[k]) - 2 * Math.max(SPR[k][1], s.z || 0) * Math.sqrt(kk) * vel[k];
+                        vel[k] += a * h; st[k] += vel[k] * h;
+                    }
+                    /* 手臂在空中時多一點點活的搖晃 */
+                    var sw = (s.n === 'reach') ? Math.sin(now / 130) * 1.1 : 0;
+                    if (frontOn && (s.n === 'back' || s.n === 'hide') && st.hx < -4) frontOn = false;   /* 手退出開關左端後，前景層徹底關掉：縮回背面時開關上不會留下任何東西 */
+                    padK += ((s.n === 'strike' || s.n === 'follow' ? 0 : 1) - padK) * Math.min(1, dt * 20);   /* 打進去（strike、follow）是手背：肉墊淡出；縮回去又面向我們：肉墊淡入 */
+                    var keep = st.c2x; st.c2x += sw; render(true); st.c2x = keep;
+                    if (!hitDone && s.n === 'strike' && st.hx > -4) { hitDone = true; frontOn = true; hit(); enter(2, now); }   /* 手掌碰到滑塊左緣的瞬間：滑塊被打回去（背景層與前景層是同一隻手，動畫連續） */
+                    else if (el >= s.d) {
+                        if (i === SEQ.length - 1) { finish(); return; }
+                        enter(i + 1, now);
+                    }
+                    raf(frame);
+                }
+                raf(frame);
+            }
+
+            cb.addEventListener('change', function () {
+                if (!opt.lockOn || cb.checked) return;
+                if (opt.onOff) opt.onOff();   /* 關掉的瞬間：狀態真的變成 false */
+                if (Math.random() >= opt.chance) { if (opt.onStay) opt.onStay(); return; }   /* 沒抽中：正常關掉，貓手不出現 */
+                slap();
+            });
+            return (cb.__proactive = { slap: slap });
+        }
+        window.ProactiveToggle = { attach: attach };
+    })();
+    </script>
     <script>
-    /* 字體開關：英文使用 Times New Roman（預設開啟，記在 localStorage） */
+    /* 字體開關：英文使用 Times New Roman（預設開啟，記在 localStorage）
+       想關掉？每次有 20% 機率貓手會把它打回去，其餘 80% 正常關掉（動畫見上方 ProactiveToggle） */
     (function () {
         var KEY = 'ccfolia-tnr', cb = document.getElementById('tnrFont');
         function load() { try { var v = localStorage.getItem(KEY); return v === null ? true : v === '1'; } catch (e) { return true; } }
-        function apply(on) {
+        function apply(on, temp) {
             document.body.classList.toggle('tnr', on);
             if (cb) cb.checked = on;
-            try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
+            if (!temp) try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}   /* temp：只切換狀態，不寫入記憶（動畫中途重新整理仍維持開） */
         }
         apply(load());
-        if (cb) cb.addEventListener('change', function () { apply(cb.checked); });
+        if (!cb) return;
+        if (window.ProactiveToggle) ProactiveToggle.attach(cb, {
+            lockOn: true, delay: 600, chance: 0.45,   /* 每次關掉有 45% 機率被貓手打回去 */
+            onStay: function () { apply(false); },   /* 沒被打到：正常關掉並記住 */
+            onOff: function () { apply(false, true); },   /* 關掉的瞬間：真的變成 false */
+            onSlap: function () { apply(true); }          /* 被貓手推回去的瞬間：真的變成 true */
+        });
+        cb.addEventListener('change', function () {
+            if (cb.checked) apply(true);
+            else if (!window.ProactiveToggle) cb.checked = true;   /* 動畫模組載入失敗時，直接打回去 */
+        });
     })();
     </script>
     <script>
