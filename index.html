@@ -527,12 +527,36 @@
       flex-direction: column;
       justify-content: center;
       gap: 4px;
-      flex: 0 0 24px;
+      position: absolute;
+      top: 14px; /* (導覽列高 52px - 按鈕 24px) / 2 */
+      left: var(--nav-pad-x);
+      z-index: 1;
+      /* 收合時等側欄滑出去、叉叉變回三條線後，才降回下層 */
+      transition: z-index 0s .36s !important;
       color: var(--text);
       cursor: pointer;
     }
 
-    .nav-menu-toggle:hover {
+    :root {
+      --nav-pad-x: clamp(12px, 2.5vw, 28px);
+    }
+
+    .nav-menu-slot {
+      flex: 0 0 24px;
+      height: 24px;
+    }
+
+    /* 展開：固定在側欄標題列左側 */
+    body:has(#navSidebar.show) .nav-menu-toggle {
+      position: fixed;
+      z-index: 10003;
+      transition: z-index 0s !important;
+    }
+
+    button.nav-menu-toggle:hover {
+      background: transparent !important;
+      border: 0 !important;
+      transform: none;
       filter: none !important;
       opacity: .75;
     }
@@ -543,6 +567,27 @@
       height: 2px;
       background: currentColor;
       border-radius: 1px;
+      /* 收合（逆向）：先轉回水平，再上下分開 */
+      transition: rotate .18s ease, translate .18s ease .16s, opacity .12s ease .16s;
+    }
+
+    /* 展開：上下兩條線先往中間靠攏，再交叉成叉叉 */
+    body:has(#navSidebar.show) .nav-menu-toggle span {
+      transition: translate .18s ease, rotate .18s ease .16s, opacity .12s ease .06s;
+    }
+
+    body:has(#navSidebar.show) .nav-menu-toggle span:nth-child(1) {
+      translate: 0 6px;
+      rotate: 45deg;
+    }
+
+    body:has(#navSidebar.show) .nav-menu-toggle span:nth-child(2) {
+      opacity: 0;
+    }
+
+    body:has(#navSidebar.show) .nav-menu-toggle span:nth-child(3) {
+      translate: 0 -6px;
+      rotate: -45deg;
     }
 
     .nav-backdrop {
@@ -589,17 +634,15 @@
       gap: 12px;
     }
 
-    .nav-sidebar-close {
-      background: none;
-      border: 0;
-      padding: 0;
-      margin: 0;
-      color: inherit;
-      font: inherit;
-      line-height: inherit;
-      cursor: pointer;
-      appearance: none;
-      -webkit-appearance: none;
+    /* 文字等側欄快到定位才淡入，避免滑動途中和按鈕重疊 */
+    .nav-sidebar-head span {
+      opacity: 0;
+      transition: opacity .08s ease;
+    }
+
+    .nav-sidebar.show .nav-sidebar-head span {
+      opacity: 1;
+      transition: opacity .15s ease .2s;
     }
 
     .nav-guide-image-wrap {
@@ -644,6 +687,9 @@
       }
       .nav-title-group {
         gap: 10px;
+      }
+      .nav-sidebar-head {
+        --nav-title-gap: 10px;
       }
       .row {
         flex-wrap: wrap;
@@ -1230,7 +1276,7 @@
       background: var(--panel);
       border: 0;
       box-shadow: 0 1px 0 color-mix(in srgb, var(--line) 70%, transparent);
-      padding: 9px clamp(12px, 2.5vw, 28px);
+      padding: 9px var(--nav-pad-x);
       gap: 10px;
     }
 
@@ -1874,7 +1920,9 @@
       box-sizing: border-box;
       height: 52px;
       min-height: 52px;
-      padding: 9px 16px;
+      /* 左側留給叉叉按鈕：按鈕位置 + 寬度 + 與文字的間距 */
+      padding: 9px 16px 9px calc(var(--nav-pad-x) + 24px + var(--nav-title-gap, 12px));
+      justify-content: flex-start;
       line-height: 24px;
       display: flex;
       align-items: center;
@@ -2770,11 +2818,14 @@ body[data-layout] #colorThemeBox { display: none; }
     <div id="customBg" aria-hidden="true"></div>
     <canvas id="themeFx" aria-hidden="true" style="display:none"></canvas>
 
+    <!-- 放在導覽列外面，展開時才能蓋在側欄上方變成叉叉 -->
+    <button type="button" id="navMenuToggle" class="nav-menu-toggle" aria-label="開啟導覽側欄" aria-expanded="false" onclick="toggleGuideSidebar()">
+        <span></span><span></span><span></span>
+    </button>
+
     <nav class="top-nav">
         <div class="nav-title-group">
-            <button type="button" id="navMenuToggle" class="nav-menu-toggle" aria-label="開啟導覽側欄" aria-expanded="false" onclick="toggleGuideSidebar()">
-                <span></span><span></span><span></span>
-            </button>
+            <span class="nav-menu-slot" aria-hidden="true"></span>
             <div class="top-nav-title">CCFOLIA Character Maker</div>
         </div>
         <div class="top-nav-actions">
@@ -2869,7 +2920,6 @@ body[data-layout] #colorThemeBox { display: none; }
     <aside id="navSidebar" class="nav-sidebar" aria-hidden="true" aria-label="導覽側邊欄">
         <div class="nav-sidebar-head">
             <span>導覽人員</span>
-            <span class="nav-sidebar-close" onclick="closeGuideSidebar()" role="button" tabindex="0" aria-label="關閉導覽側欄" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();closeGuideSidebar();}">ㄑ</span>
         </div>
         <a class="nav-sidebar-link" href="https://minyu3108.github.io/sprite-namer/" target="_blank" rel="noopener noreferrer">立繪差分命名器</a>
         <div class="nav-guide-image-wrap">
