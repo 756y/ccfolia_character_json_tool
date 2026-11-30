@@ -5,8 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CCFOLIA Character Maker</title>
-    <link rel="icon" type="image/png" href="guide-images/someone2.png">
-    <link rel="apple-touch-icon" href="guide-images/someone2.png">
+    <link rel="icon" type="image/png" href="guide-images/someone2.png?v=2">
+    <link rel="apple-touch-icon" href="guide-images/someone2.png?v=2">
 
     <!-- Discord / Facebook / LINE 連結預覽 -->
     <meta property="og:type" content="website">
@@ -2177,6 +2177,14 @@
 
     /* ===== 由行內 style 抽出的 class（改版時只需改這裡） ===== */
     #themeFx { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
+    /* 自訂背景：固定在最底層（在 body 背景之上、粒子與所有內容之下） */
+    #customBg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; display: none; background-position: center center; background-repeat: no-repeat; background-size: cover; }
+    /* 只套用在「預設」版面；切到其他版面或設計模式時不顯示 */
+    body.has-custom-bg:not([data-layout]):not(.expert) #customBg { display: block; }
+    .custom-bg-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+    .custom-bg-row button { flex: 1; }
+    .custom-bg-thumb { width: 100%; height: 72px; margin-top: 8px; border: 1px solid var(--line); border-radius: 7px; background-size: cover; background-position: center; background-repeat: no-repeat; display: none; }
+    .custom-bg-thumb.show { display: block; }
     .settings-frequency-row.theme-alpha-row { margin-top: 12px; }
     .sub.sub-tight { margin-bottom: 8px; }
     /* !important：沿用原行內樣式的優先權，避免被 .workspace-main > .actions:first-of-type 蓋掉 */
@@ -2750,6 +2758,7 @@ body[data-layout] #colorThemeBox { display: none; }
 </head>
 
 <body>
+    <div id="customBg" aria-hidden="true"></div>
     <canvas id="themeFx" aria-hidden="true" style="display:none"></canvas>
 
     <nav class="top-nav">
@@ -2810,7 +2819,7 @@ body[data-layout] #colorThemeBox { display: none; }
                 <div class="settings-group-title settings-group-separated">字體</div>
                 <label class="checkbox-title">
                     <strong>英文使用 Times New Roman</strong>
-                    <input id="tnrFont" type="checkbox">
+                    <input id="tnrFont" type="checkbox" checked>
                 </label>
 
                 <div id="colorThemeBox">
@@ -2834,6 +2843,14 @@ body[data-layout] #colorThemeBox { display: none; }
                     <strong>粒子特效</strong>
                     <input id="themeFxToggle" type="checkbox" checked>
                 </label>
+
+                <div class="settings-group-title settings-group-separated">自訂背景</div>
+                <div class="custom-bg-row">
+                    <button type="button" id="customBgPick" class="mini">🖼️ 上傳背景圖片</button>
+                    <button type="button" id="customBgClear" class="mini" style="display:none">移除背景</button>
+                </div>
+                <input id="customBgInput" class="file-select-input" type="file" accept="image/*">
+                <div id="customBgThumb" class="custom-bg-thumb" aria-label="目前背景預覽"></div>
                 </div>
             </div>
         </div>
@@ -3925,10 +3942,10 @@ body[data-layout] #colorThemeBox { display: none; }
 })();
     </script>
     <script>
-    /* 字體開關：英文使用 Times New Roman（預設關閉，記在 localStorage） */
+    /* 字體開關：英文使用 Times New Roman（預設開啟，記在 localStorage） */
     (function () {
         var KEY = 'ccfolia-tnr', cb = document.getElementById('tnrFont');
-        function load() { try { return localStorage.getItem(KEY) === '1'; } catch (e) { return false; } }
+        function load() { try { var v = localStorage.getItem(KEY); return v === null ? true : v === '1'; } catch (e) { return true; } }
         function apply(on) {
             document.body.classList.toggle('tnr', on);
             if (cb) cb.checked = on;
@@ -3936,6 +3953,64 @@ body[data-layout] #colorThemeBox { display: none; }
         }
         apply(load());
         if (cb) cb.addEventListener('change', function () { apply(cb.checked); });
+    })();
+    </script>
+    <script>
+    /* 自訂背景：上傳任意圖片套用為網頁背景（縮圖後存在 localStorage） */
+    (function () {
+        var KEY = 'ccfolia-custom-bg', MAX = 1920;
+        var body = document.body;
+        var layer = document.getElementById('customBg'), thumb = document.getElementById('customBgThumb');
+        var pick = document.getElementById('customBgPick'), clr = document.getElementById('customBgClear'), inp = document.getElementById('customBgInput');
+        if (!layer || !pick || !inp) return;
+        function toast(msg) {
+            var t = document.getElementById('toast'); if (!t) return;
+            t.textContent = msg; t.classList.add('show');
+            clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove('show'); }, 2200);
+        }
+        function apply(url) {
+            if (url) {
+                layer.style.backgroundImage = 'url("' + url + '")';
+                thumb.style.backgroundImage = 'url("' + url + '")';
+            } else {
+                layer.style.backgroundImage = ''; thumb.style.backgroundImage = '';
+            }
+            body.classList.toggle('has-custom-bg', !!url);
+            thumb.classList.toggle('show', !!url);
+            clr.style.display = url ? '' : 'none';
+            pick.textContent = url ? '🖼️ 更換背景圖片' : '🖼️ 上傳背景圖片';
+        }
+        function save(url) {
+            try { if (url) localStorage.setItem(KEY, url); else localStorage.removeItem(KEY); return true; }
+            catch (e) { return false; }
+        }
+        function shrink(file, done, fail) {
+            var src = URL.createObjectURL(file), img = new Image();
+            img.onload = function () {
+                var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+                if (!w || !h) { URL.revokeObjectURL(src); return fail(); }
+                var k = Math.min(1, MAX / Math.max(w, h)), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+                var c = document.createElement('canvas'); c.width = cw; c.height = ch;
+                var x = c.getContext('2d'); x.drawImage(img, 0, 0, cw, ch);
+                URL.revokeObjectURL(src);
+                var out; try { out = c.toDataURL('image/jpeg', 0.86); } catch (e) { return fail(); }
+                done(out);
+            };
+            img.onerror = function () { URL.revokeObjectURL(src); fail(); };
+            img.src = src;
+        }
+        pick.addEventListener('click', function () { inp.click(); });
+        inp.addEventListener('change', function () {
+            var f = inp.files && inp.files[0]; inp.value = '';
+            if (!f) return;
+            shrink(f, function (url) {
+                apply(url);
+                toast(save(url) ? '已套用自訂背景' : '已套用背景（圖片太大，重新整理後不會保留）');
+            }, function () { toast('無法讀取這張圖片，請換一張試試'); });
+        });
+        clr.addEventListener('click', function () { apply(''); save(''); toast('已移除自訂背景'); });
+        var saved = null; try { saved = localStorage.getItem(KEY); } catch (e) {}
+        if (saved) apply(saved);
     })();
     </script>
     <script src="googleSheets.js"></script>
