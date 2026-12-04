@@ -3407,3 +3407,26 @@ async function importFaceZIP(event) {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, {once:true});
       else init();
     })();
+
+/* ④ 角色圖片與差分：清空全部差分（線條垃圾桶按鈕，需確認後才會刪除） */
+(function () {
+  var btn = document.getElementById('clearAllFacesButton');
+  var list = document.getElementById('facesList');
+  if (!btn || !list) return;
+
+  btn.addEventListener('click', function () {
+    var rows = [].filter.call(list.children, function (el) {
+      return el.classList.contains('repeat');
+    });
+    if (!rows.length) {
+      if (typeof toast === 'function') toast('目前沒有差分可以清空。');
+      return;
+    }
+    if (!confirm('你真的忍心拋棄我嗎🥺？')) return;
+
+    rows.forEach(function (row) { row.remove(); });
+    if (typeof renumber === 'function') renumber('face');
+    if (typeof generate === 'function') generate();
+    if (typeof toast === 'function') toast('已清空全部差分。');
+  });
+})();
